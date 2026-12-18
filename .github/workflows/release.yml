@@ -1,0 +1,77 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+
+      - name: Build frontend
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build
+
+      - name: Run Go tests
+        run: |
+          go vet ./pkg/... ./cmd/...
+          go test -count=1 ./pkg/... ./cmd/...
+
+      - name: Build multi-platform backend binaries
+        run: |
+          EXEC=$(node -p "require('./dist/plugin.json').executable")
+          GOOS=linux   GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="-w -s" -o "dist/${EXEC}_linux_amd64" ./pkg
+          GOOS=linux   GOARCH=arm64 CGO_ENABLED=0 go build -ldflags="-w -s" -o "dist/${EXEC}_linux_arm64" ./pkg
+          GOOS=darwin  GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="-w -s" -o "dist/${EXEC}_darwin_amd64" ./pkg
+          GOOS=darwin  GOARCH=arm64 CGO_ENABLED=0 go build -ldflags="-w -s" -o "dist/${EXEC}_darwin_arm64" ./pkg
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="-w -s" -o "dist/${EXEC}_windows_amd64.exe" ./pkg
+          chmod +x dist/${EXEC}_linux_* dist/${EXEC}_darwin_*
+
+      - name: Sign plugin (when GRAFANA_ACCESS_POLICY_TOKEN secret is set)
+        if: ${{ secrets.GRAFANA_ACCESS_POLICY_TOKEN != '' }}
+        env:
+          GRAFANA_ACCESS_POLICY_TOKEN: ${{ secrets.GRAFANA_ACCESS_POLICY_TOKEN }}
+        run: npx @grafana/sign-plugin@latest --distDir dist
+
+      - name: Package plugin archive
+        id: pkg
+        run: |
+          PLUGIN_ID=$(node -p "require('./dist/plugin.json').id")
+          PLUGIN_VER=$(node -p "require('./dist/plugin.json').info.version")
+          ZIP_NAME="${PLUGIN_ID}-${PLUGIN_VER}.zip"
+          mkdir -p staging
+          cp -a dist "staging/${PLUGIN_ID}"
+          (cd staging && zip -qr "../${ZIP_NAME}" "${PLUGIN_ID}")
+          sha256sum "${ZIP_NAME}" > "${ZIP_NAME}.sha256"
+          echo "zip_name=${ZIP_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Validate plugin archive
+        run: npx @grafana/plugin-validator@latest -sourceCodeUri "https://github.com/${{ github.repository }}/tree/${{ github.ref_name }}" "./${{ steps.pkg.outputs.zip_name }}"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            ${{ steps.pkg.outputs.zip_name }}
+            ${{ steps.pkg.outputs.zip_name }}.sha256
+          generate_release_notes: true

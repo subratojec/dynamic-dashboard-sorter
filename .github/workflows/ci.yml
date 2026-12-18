@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+
+      - name: Install frontend dependencies & typecheck
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build
+
+      - name: Vet and test Go packages
+        run: |
+          go vet ./pkg/... ./cmd/...
+          go test -count=1 -v ./pkg/... ./cmd/...
+
+      - name: Build multi-platform backend binaries
+        run: |
+          EXEC=$(node -p "require('./dist/plugin.json').executable")
+          GOOS=linux   GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="-w -s" -o "dist/${EXEC}_linux_amd64" ./pkg
+          GOOS=linux   GOARCH=arm64 CGO_ENABLED=0 go build -ldflags="-w -s" -o "dist/${EXEC}_linux_arm64" ./pkg
+          GOOS=darwin  GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="-w -s" -o "dist/${EXEC}_darwin_amd64" ./pkg
+          GOOS=darwin  GOARCH=arm64 CGO_ENABLED=0 go build -ldflags="-w -s" -o "dist/${EXEC}_darwin_arm64" ./pkg
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="-w -s" -o "dist/${EXEC}_windows_amd64.exe" ./pkg
+          chmod +x dist/${EXEC}_linux_* dist/${EXEC}_darwin_*
+
+      - name: Package & validate plugin archive
+        run: |
+          PLUGIN_ID=$(node -p "require('./dist/plugin.json').id")
+          PLUGIN_VER=$(node -p "require('./dist/plugin.json').info.version")
+          ZIP_NAME="${PLUGIN_ID}-${PLUGIN_VER}.zip"
+          mkdir -p staging
+          cp -a dist "staging/${PLUGIN_ID}"
+          (cd staging && zip -qr "../${ZIP_NAME}" "${PLUGIN_ID}")
+          npx @grafana/plugin-validator@latest -sourceCodeUri "file://." "./${ZIP_NAME}"

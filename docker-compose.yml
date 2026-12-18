@@ -1,0 +1,18 @@
+services:
+  grafana:
+    image: grafana/grafana:13.1.1
+    container_name: sorter-grafana
+    ports:
+      - "3002:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: change-me
+      GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS: subrato-dashboardsorter-app
+      GF_LOG_LEVEL: info
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./dist:/var/lib/grafana/plugins/subrato-dashboardsorter-app
+    restart: unless-stopped
+
+volumes:
+  grafana-data:

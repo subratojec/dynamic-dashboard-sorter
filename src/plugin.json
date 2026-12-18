@@ -1,0 +1,50 @@
+{
+  "$schema": "https://raw.githubusercontent.com/grafana/grafana/main/docs/sources/developers/plugins/plugin.schema.json",
+  "type": "app",
+  "name": "Dynamic Dashboard Sorter",
+  "id": "subrato-dashboardsorter-app",
+  "backend": true,
+  "executable": "gpx_subrato_dashboardsorter",
+  "info": {
+    "description": "Safely inspects and reorders Grafana dashboard rows and panels by Prometheus health priority without modifying queries or panel IDs.",
+    "author": {
+      "name": "Dynamic Dashboard Sorter Contributors",
+      "url": "https://github.com/subratojec/dynamic-dashboard-sorter"
+    },
+    "logos": {
+      "small": "img/logo.svg",
+      "large": "img/logo.svg"
+    },
+    "links": [
+      {
+        "name": "Project Site",
+        "url": "https://github.com/subratojec/dynamic-dashboard-sorter"
+      },
+      {
+        "name": "Issues & Support",
+        "url": "https://github.com/subratojec/dynamic-dashboard-sorter/issues"
+      },
+      {
+        "name": "License",
+        "url": "https://github.com/subratojec/dynamic-dashboard-sorter/blob/main/LICENSE"
+      }
+    ],
+    "keywords": ["dashboard", "sorter", "health", "prometheus"],
+    "version": "%VERSION%",
+    "updated": "%TODAY%"
+  },
+  "includes": [
+    {
+      "type": "page",
+      "name": "Dynamic Dashboard Sorter",
+      "path": "/a/subrato-dashboardsorter-app",
+      "role": "Admin",
+      "addToNav": true,
+      "defaultNav": true
+    }
+  ],
+  "dependencies": {
+    "grafanaDependency": ">=11.0.0",
+    "plugins": []
+  }
+}

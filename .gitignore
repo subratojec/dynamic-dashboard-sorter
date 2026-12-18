@@ -1,0 +1,13 @@
+dist/
+bin/
+node_modules/
+coverage/
+staging/
+release-tmp/
+.env
+*.log
+*.exe
+*.test
+*.zip
+*.sha256
+backup-*.json
