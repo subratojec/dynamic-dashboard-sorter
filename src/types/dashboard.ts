@@ -159,7 +159,6 @@ export interface BackendStatus {
   prometheusUrl: string;
   namespace: string;
   apiMode: APIMode;
-  stateDir?: string;
 }
 
 export interface AppPluginSettings {
@@ -167,6 +166,6 @@ export interface AppPluginSettings {
   prometheusUrl?: string;
   namespace?: string;
   apiMode?: APIMode;
-  stateDir?: string;
-  insecureSkipVerify?: boolean;
+  savedConfigs?: DashboardSortConfig[];
+  savedBackups?: Record<string, unknown>;
 }

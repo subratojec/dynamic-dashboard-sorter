@@ -1,6 +1,6 @@
 {
   "name": "subrato-dashboardsorter-app",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Dynamic Dashboard Sorter app plugin for Grafana",
   "license": "Apache-2.0",
   "homepage": "https://github.com/subratojec/dynamic-dashboard-sorter",

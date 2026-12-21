@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -26,14 +25,16 @@ var (
 	_ instancemgmt.InstanceDisposer = (*App)(nil)
 )
 
-// AppSettings stores non-secret plugin settings configured in Grafana's App Config page.
+const pluginID = "subrato-dashboardsorter-app"
+
+// AppSettings stores non-secret plugin settings and persisted sorter state in Grafana's jsonData.
 type AppSettings struct {
-	GrafanaURL         string            `json:"grafanaUrl"`
-	PrometheusURL      string            `json:"prometheusUrl"`
-	Namespace          string            `json:"namespace"`
-	APIMode            dashboard.APIMode `json:"apiMode"`
-	StateDir           string            `json:"stateDir,omitempty"`
-	InsecureSkipVerify bool              `json:"insecureSkipVerify"`
+	GrafanaURL    string                       `json:"grafanaUrl"`
+	PrometheusURL string                       `json:"prometheusUrl"`
+	Namespace     string                       `json:"namespace"`
+	APIMode       dashboard.APIMode            `json:"apiMode"`
+	SavedConfigs  []health.DashboardSortConfig `json:"savedConfigs,omitempty"`
+	SavedBackups  map[string]json.RawMessage   `json:"savedBackups,omitempty"`
 }
 
 type pluginLogger struct{}
@@ -69,8 +70,8 @@ func NewApp(_ context.Context, instSettings backend.AppInstanceSettings) (instan
 	}
 
 	cfg := AppSettings{
-		GrafanaURL:    envOrDefault("GRAFANA_URL", "http://localhost:3000"),
-		PrometheusURL: envOrDefault("PROMETHEUS_URL", "http://localhost:9090"),
+		GrafanaURL:    "http://localhost:3000",
+		PrometheusURL: "http://localhost:9090",
 		Namespace:     "default",
 		APIMode:       dashboard.APIModeResourceV2,
 	}
@@ -78,10 +79,10 @@ func NewApp(_ context.Context, instSettings backend.AppInstanceSettings) (instan
 		_ = json.Unmarshal(instSettings.JSONData, &cfg)
 	}
 	if strings.TrimSpace(cfg.GrafanaURL) == "" {
-		cfg.GrafanaURL = envOrDefault("GRAFANA_URL", "http://localhost:3000")
+		cfg.GrafanaURL = "http://localhost:3000"
 	}
 	if strings.TrimSpace(cfg.PrometheusURL) == "" {
-		cfg.PrometheusURL = envOrDefault("PROMETHEUS_URL", "http://localhost:9090")
+		cfg.PrometheusURL = "http://localhost:9090"
 	}
 	if strings.TrimSpace(cfg.Namespace) == "" {
 		cfg.Namespace = "default"
@@ -98,37 +99,23 @@ func NewApp(_ context.Context, instSettings backend.AppInstanceSettings) (instan
 	}
 
 	token := strings.TrimSpace(instSettings.DecryptedSecureJSONData["serviceAccountToken"])
-	if token == "" {
-		token = strings.TrimSpace(os.Getenv("GRAFANA_TOKEN"))
-	}
 
 	a.settings = cfg
 	a.hasToken = token != ""
 
-	stateStore, stateErr := NewStateStore(cfg.StateDir)
-	if stateErr != nil {
-		log.DefaultLogger.Error("state store init failed; running in memory-only mode", "error", stateErr)
-	} else {
-		a.state = stateStore
-		if n, loadErr := stateStore.LoadAllBackups(a.backups); loadErr != nil {
-			log.DefaultLogger.Error("failed loading persisted backups", "error", loadErr)
-		} else if n > 0 {
-			log.DefaultLogger.Info("loaded persisted baseline backups", "count", n, "dir", stateStore.Dir())
-		}
-	}
-
+	var dashClient *dashboard.Client
 	if a.initErr == nil {
 		client, err := dashboard.NewClient(dashboard.ClientConfig{
-			BaseURL:            cfg.GrafanaURL,
-			Token:              token,
-			Namespace:          cfg.Namespace,
-			APIMode:            cfg.APIMode,
-			Timeout:            10 * time.Second,
-			InsecureSkipVerify: cfg.InsecureSkipVerify,
+			BaseURL:   cfg.GrafanaURL,
+			Token:     token,
+			Namespace: cfg.Namespace,
+			APIMode:   cfg.APIMode,
+			Timeout:   10 * time.Second,
 		})
 		if err != nil {
 			a.initErr = err
 		} else {
+			dashClient = client
 			a.updater = dashboard.NewSafeUpdater(client, a.backups)
 		}
 
@@ -143,13 +130,29 @@ func NewApp(_ context.Context, instSettings backend.AppInstanceSettings) (instan
 		}
 	}
 
+	var persistFn PersistFunc
+	if dashClient != nil && a.hasToken {
+		persistFn = func(configs []health.DashboardSortConfig, backups map[string]json.RawMessage) error {
+			err := dashClient.SavePluginJSONData(a.rootCtx, pluginID, map[string]any{
+				"savedConfigs": configs,
+				"savedBackups": backups,
+			})
+			if err != nil {
+				log.DefaultLogger.Warn("unable to persist sorter state to Grafana plugin settings; continuing in memory", "error", err)
+			}
+			return nil
+		}
+	}
+	a.state = NewStateStore(cfg.SavedConfigs, cfg.SavedBackups, persistFn)
+	if n := a.state.LoadAllBackups(a.backups); n > 0 {
+		log.DefaultLogger.Info("loaded persisted baseline backups", "count", n)
+	}
+
 	if a.updater != nil && a.prom != nil {
 		a.scheduler = sorter.NewSchedulerManager(a.updater, a.prom, pluginLogger{})
-		if a.state != nil {
-			a.scheduler.SetConfigSyncer(func(updated health.DashboardSortConfig) error {
-				return a.state.UpsertConfig(updated)
-			})
-		}
+		a.scheduler.SetConfigSyncer(func(updated health.DashboardSortConfig) error {
+			return a.state.UpsertConfig(updated)
+		})
 		a.resumeSavedSchedulers()
 	}
 
@@ -164,11 +167,7 @@ func (a *App) resumeSavedSchedulers() {
 	if a.state == nil || a.scheduler == nil {
 		return
 	}
-	configs, err := a.state.LoadConfigs()
-	if err != nil {
-		log.DefaultLogger.Error("failed to load persisted sorter configs", "error", err)
-		return
-	}
+	configs := a.state.LoadConfigs()
 	for _, dCfg := range configs {
 		if !dCfg.Enabled {
 			continue
@@ -245,11 +244,4 @@ func validateHTTPURL(raw string) error {
 		return fmt.Errorf("URL host is required")
 	}
 	return nil
-}
-
-func envOrDefault(key, fallback string) string {
-	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
-		return v
-	}
-	return fallback
 }

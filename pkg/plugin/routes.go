@@ -44,11 +44,6 @@ func (a *App) handleStatus(w http.ResponseWriter, _ *http.Request) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 
-	stateDir := ""
-	if a.state != nil {
-		stateDir = a.state.Dir()
-	}
-
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ready":         a.initErr == nil && a.updater != nil,
 		"hasToken":      a.hasToken,
@@ -56,7 +51,6 @@ func (a *App) handleStatus(w http.ResponseWriter, _ *http.Request) {
 		"prometheusUrl": a.settings.PrometheusURL,
 		"namespace":     a.settings.Namespace,
 		"apiMode":       a.settings.APIMode,
-		"stateDir":      stateDir,
 	})
 }
 

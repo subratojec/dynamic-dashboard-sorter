@@ -23,9 +23,8 @@ func main() {
 		targetX     = flag.Int("x", -1, "Destination gridPos.x")
 		targetY     = flag.Int("y", -1, "Destination gridPos.y")
 		swapWithID  = flag.Int("swap-with", 0, "Panel ID to swap gridPos.x/y with")
-		dryRun      = flag.Bool("dry-run", false, "Simulate move without writing to Grafana")
-		backupFile  = flag.String("backup-file", "", "Optional path to write raw dashboard JSON backup before modifying")
-		insecureTLS = flag.Bool("insecure", false, "Skip TLS verification for self-signed dev instances")
+		dryRun     = flag.Bool("dry-run", false, "Simulate move without writing to Grafana")
+		backupFile = flag.String("backup-file", "", "Optional path to write raw dashboard JSON backup before modifying")
 	)
 	flag.Parse()
 
@@ -36,12 +35,11 @@ func main() {
 	}
 
 	client, err := dashboard.NewClient(dashboard.ClientConfig{
-		BaseURL:            *grafanaURL,
-		Token:              *token,
-		Namespace:          *namespace,
-		APIMode:            dashboard.APIMode(*apiMode),
-		Timeout:            10 * time.Second,
-		InsecureSkipVerify: *insecureTLS,
+		BaseURL:   *grafanaURL,
+		Token:     *token,
+		Namespace: *namespace,
+		APIMode:   dashboard.APIMode(*apiMode),
+		Timeout:   10 * time.Second,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "client init failed: %v\n", err)

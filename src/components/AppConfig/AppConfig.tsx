@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { AppPluginMeta, PluginConfigPageProps, SelectableValue } from '@grafana/data';
 import { getBackendSrv, locationService } from '@grafana/runtime';
-import { Alert, Button, Field, Input, SecretInput, Select, Switch } from '@grafana/ui';
+import { Alert, Button, Field, Input, SecretInput, Select } from '@grafana/ui';
 import { APIMode, AppPluginSettings } from '../../types/dashboard';
 
 export interface AppConfigProps extends PluginConfigPageProps<AppPluginMeta<AppPluginSettings>> {}
@@ -21,8 +21,6 @@ export const AppConfig: React.FC<AppConfigProps> = ({ plugin }) => {
   const [prometheusUrl, setPrometheusUrl] = useState<string>(jsonData.prometheusUrl ?? 'http://localhost:9090');
   const [namespace, setNamespace] = useState<string>(jsonData.namespace ?? 'default');
   const [apiMode, setApiMode] = useState<APIMode>(jsonData.apiMode ?? 'resource-v2');
-  const [stateDir, setStateDir] = useState<string>(jsonData.stateDir ?? '');
-  const [insecureSkipVerify, setInsecureSkipVerify] = useState<boolean>(Boolean(jsonData.insecureSkipVerify));
 
   const [tokenConfigured, setTokenConfigured] = useState<boolean>(
     Boolean(meta.secureJsonFields?.serviceAccountToken)
@@ -47,8 +45,8 @@ export const AppConfig: React.FC<AppConfigProps> = ({ plugin }) => {
           prometheusUrl: prometheusUrl.trim(),
           namespace: namespace.trim() || 'default',
           apiMode,
-          stateDir: stateDir.trim(),
-          insecureSkipVerify,
+          ...(jsonData.savedConfigs ? { savedConfigs: jsonData.savedConfigs } : {}),
+          ...(jsonData.savedBackups ? { savedBackups: jsonData.savedBackups } : {}),
         },
       };
 
@@ -136,24 +134,6 @@ export const AppConfig: React.FC<AppConfigProps> = ({ plugin }) => {
           value={namespace}
           onChange={(e) => setNamespace(e.currentTarget.value)}
           placeholder="default"
-        />
-      </Field>
-
-      <Field
-        label="Persistent State Directory (optional)"
-        description="Defaults to /var/lib/grafana/dynamic-dashboard-sorter when writable so schedules and backups survive restarts."
-      >
-        <Input
-          value={stateDir}
-          onChange={(e) => setStateDir(e.currentTarget.value)}
-          placeholder="/var/lib/grafana/dynamic-dashboard-sorter"
-        />
-      </Field>
-
-      <Field label="Skip TLS Verify (dev only)" description="Only enable for self-signed TLS test instances.">
-        <Switch
-          value={insecureSkipVerify}
-          onChange={(e) => setInsecureSkipVerify(e.currentTarget.checked)}
         />
       </Field>
 

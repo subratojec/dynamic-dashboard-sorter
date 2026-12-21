@@ -24,8 +24,7 @@ Automatically surface failing services and unhealthy infrastructure panels to th
    - **Prometheus Base URL**: Prometheus HTTP API base URL (e.g. `http://prometheus:9090`).
    - **Service Account Token**: Grafana Service Account token with permissions to read and update target dashboards (stored encrypted in Grafana `secureJsonData`).
    - **API Mode**: `resource-v2` (Tabs & Rows), `resource-v1` (Classic), `auto`, or `legacy`.
-   - **Default State Directory** *(optional)*: Writable folder inside Grafana for persisting rules and baseline backups (e.g. `/var/lib/grafana/dynamic-dashboard-sorter`).
-3. Click **Save & Enable**, then open **Dynamic Dashboard Sorter** from the left navigation (`/a/subrato-dashboardsorter-app`).
+3. Click **Save settings**, then open **Dynamic Dashboard Sorter** from the left navigation (`/a/subrato-dashboardsorter-app`).
 
 ## Usage
 

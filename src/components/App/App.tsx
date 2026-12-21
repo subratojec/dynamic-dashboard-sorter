@@ -169,7 +169,6 @@ export const App: React.FC<AppRootProps> = () => {
         <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
           <Tag name={`API: ${status.apiMode}`} />
           <Tag name={`Prometheus: ${status.prometheusUrl}`} />
-          {status.stateDir && <Tag name={`State: ${status.stateDir}`} />}
         </div>
       )}
 

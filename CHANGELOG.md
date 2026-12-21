@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+- Store plugin sorter configurations and baseline backups in Grafana plugin `jsonData` via `/api/plugins/.../settings` without host filesystem or environment variable access.
+- Enforce strict TLS verification (remove `InsecureSkipVerify`) and update Go toolchain to `1.27.5`.
+
 ## 0.1.0
 - Initial release of Dynamic Dashboard Sorter (`subrato-dashboardsorter-app`).
 - Supports Dashboard v2 (`TabsLayout` / `RowsLayout`) whole-row sorting and classic 24-column grid sorting.

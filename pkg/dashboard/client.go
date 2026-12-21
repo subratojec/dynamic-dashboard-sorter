@@ -3,7 +3,6 @@ package dashboard
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,12 +15,11 @@ import (
 
 // ClientConfig configures communication with the target Grafana server.
 type ClientConfig struct {
-	BaseURL            string
-	Token              string
-	Namespace          string
-	APIMode            APIMode
-	Timeout            time.Duration
-	InsecureSkipVerify bool
+	BaseURL   string
+	Token     string
+	Namespace string
+	APIMode   APIMode
+	Timeout   time.Duration
 }
 
 // Client reads and writes Grafana dashboards while preserving all non-layout fields.
@@ -58,19 +56,13 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 		timeout = 10 * time.Second
 	}
 
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	if cfg.InsecureSkipVerify {
-		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // explicit opt-in for local dev
-	}
-
 	return &Client{
 		baseURL:   base,
 		token:     strings.TrimSpace(cfg.Token),
 		namespace: ns,
 		apiMode:   mode,
 		httpClient: &http.Client{
-			Timeout:   timeout,
-			Transport: transport,
+			Timeout: timeout,
 		},
 	}, nil
 }
@@ -319,6 +311,56 @@ func (c *Client) saveLegacyDashboard(ctx context.Context, snap *DashboardSnapsho
 
 	// Re-read after write so caller receives the authoritative saved version and panels.
 	return c.getLegacyDashboard(ctx, snap.UID)
+}
+
+// SavePluginJSONData merges patch into the plugin's Grafana jsonData via /api/plugins/{id}/settings.
+func (c *Client) SavePluginJSONData(ctx context.Context, pluginID string, patch map[string]any) error {
+	pluginID = strings.TrimSpace(pluginID)
+	if pluginID == "" {
+		return errors.New("plugin ID is required")
+	}
+
+	endpoint := fmt.Sprintf("%s/api/plugins/%s/settings", c.baseURL, url.PathEscape(pluginID))
+	status, body, err := c.doJSON(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return err
+	}
+	if status < 200 || status >= 300 {
+		return &httpStatusError{status: status, body: string(body)}
+	}
+
+	var current struct {
+		Enabled  bool           `json:"enabled"`
+		Pinned   bool           `json:"pinned"`
+		JSONData map[string]any `json:"jsonData"`
+	}
+	if err := json.Unmarshal(body, &current); err != nil {
+		return fmt.Errorf("decode plugin settings response: %w", err)
+	}
+	if current.JSONData == nil {
+		current.JSONData = make(map[string]any)
+	}
+	for k, v := range patch {
+		current.JSONData[k] = v
+	}
+
+	payload, err := json.Marshal(map[string]any{
+		"enabled":  current.Enabled,
+		"pinned":   current.Pinned,
+		"jsonData": current.JSONData,
+	})
+	if err != nil {
+		return err
+	}
+
+	postStatus, postBody, err := c.doJSON(ctx, http.MethodPost, endpoint, payload)
+	if err != nil {
+		return err
+	}
+	if postStatus < 200 || postStatus >= 300 {
+		return &httpStatusError{status: postStatus, body: string(postBody)}
+	}
+	return nil
 }
 
 func (c *Client) doJSON(ctx context.Context, method, endpoint string, body []byte) (int, []byte, error) {

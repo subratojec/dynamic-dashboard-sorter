@@ -3,9 +3,9 @@ package plugin
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
-	"os"
-	"path/filepath"
+	"maps"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
 
@@ -13,218 +13,156 @@ import (
 	"github.com/dynamic-dashboard-sorter/dynamic-dashboard-sorter/pkg/health"
 )
 
-// StateStore persists plugin dashboard sorter configs and baseline backups across Grafana restarts.
+// PersistFunc saves updated sorter configurations and baseline backups via Grafana's plugin settings API.
+type PersistFunc func(configs []health.DashboardSortConfig, backups map[string]json.RawMessage) error
+
+// StateStore maintains plugin dashboard sorter configs and baseline backups in memory
+// and persists changes through Grafana's plugin jsonData API without accessing the host filesystem.
 type StateStore struct {
-	mu  sync.Mutex
-	dir string
+	mu      sync.Mutex
+	configs []health.DashboardSortConfig
+	backups map[string]json.RawMessage
+	persist PersistFunc
 }
 
-// NewStateStore creates or opens a persistent directory for plugin configs and baseline backups.
-func NewStateStore(dir string) (*StateStore, error) {
-	resolved := resolveStateDir(dir)
-	if err := os.MkdirAll(resolved, 0o750); err != nil {
-		return nil, fmt.Errorf("create state dir %s: %w", resolved, err)
-	}
-	return &StateStore{dir: resolved}, nil
-}
-
-// Dir returns the resolved persistent directory path.
-func (s *StateStore) Dir() string {
-	return s.dir
-}
-
-func resolveStateDir(configured string) string {
-	if v := strings.TrimSpace(configured); v != "" {
-		return v
-	}
-	if v := strings.TrimSpace(os.Getenv("SORTER_STATE_DIR")); v != "" {
-		return v
-	}
-	// Inside official Grafana Docker containers, /var/lib/grafana is the persistent volume.
-	if info, err := os.Stat("/var/lib/grafana"); err == nil && info.IsDir() {
-		return "/var/lib/grafana/dynamic-dashboard-sorter"
-	}
-	return filepath.Join(os.TempDir(), "dynamic-dashboard-sorter")
-}
-
-func (s *StateStore) configsPath() string {
-	return filepath.Join(s.dir, "configs.json")
-}
-
-func (s *StateStore) backupPath(uid string) string {
-	safe := strings.Map(func(r rune) rune {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
-			return r
-		default:
-			return '_'
+// NewStateStore initializes an in-memory StateStore from Grafana plugin jsonData with optional API persistence.
+func NewStateStore(initialConfigs []health.DashboardSortConfig, initialBackups map[string]json.RawMessage, persist PersistFunc) *StateStore {
+	configs := slices.Clone(initialConfigs)
+	backups := make(map[string]json.RawMessage, len(initialBackups))
+	for uid, raw := range initialBackups {
+		if uid == "" || len(raw) == 0 {
+			continue
 		}
-	}, uid)
-	return filepath.Join(s.dir, fmt.Sprintf("backup-%s.json", safe))
+		backups[uid] = slices.Clone(raw)
+	}
+	return &StateStore{
+		configs: configs,
+		backups: backups,
+		persist: persist,
+	}
 }
 
-// LoadConfigs reads persisted dashboard sort configurations (returns empty slice if none saved yet).
-func (s *StateStore) LoadConfigs() ([]health.DashboardSortConfig, error) {
+// LoadConfigs returns a snapshot copy of saved dashboard sort configurations.
+func (s *StateStore) LoadConfigs() []health.DashboardSortConfig {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-
-	raw, err := os.ReadFile(s.configsPath())
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	var list []health.DashboardSortConfig
-	if err := json.Unmarshal(raw, &list); err != nil {
-		return nil, fmt.Errorf("decode %s: %w", s.configsPath(), err)
-	}
-	return list, nil
+	return slices.Clone(s.configs)
 }
 
-// UpsertConfig adds or updates one DashboardSortConfig atomically in configs.json.
+// UpsertConfig inserts or updates one DashboardSortConfig and persists if changed.
 func (s *StateStore) UpsertConfig(cfg health.DashboardSortConfig) error {
 	if strings.TrimSpace(cfg.UID) == "" {
 		return errors.New("dashboard UID is required")
 	}
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	var list []health.DashboardSortConfig
-	if raw, err := os.ReadFile(s.configsPath()); err == nil {
-		if err := json.Unmarshal(raw, &list); err != nil {
-			return fmt.Errorf("decode %s: %w", s.configsPath(), err)
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-
 	replaced := false
-	for i := range list {
-		if list[i].UID == cfg.UID {
-			list[i] = cfg
+	for i := range s.configs {
+		if s.configs[i].UID == cfg.UID {
+			if reflect.DeepEqual(s.configs[i], cfg) {
+				s.mu.Unlock()
+				return nil
+			}
+			s.configs[i] = cfg
 			replaced = true
 			break
 		}
 	}
 	if !replaced {
-		list = append(list, cfg)
+		s.configs = append(s.configs, cfg)
 	}
+	snapConfigs, snapBackups := s.snapshotLocked()
+	persist := s.persist
+	s.mu.Unlock()
 
-	return s.writeAtomicJSON(s.configsPath(), list)
+	if persist != nil {
+		return persist(snapConfigs, snapBackups)
+	}
+	return nil
 }
 
-// SetEnabled updates the enabled flag for uid in configs.json if present.
+// SetEnabled updates the enabled flag for uid if present and persists if changed.
 func (s *StateStore) SetEnabled(uid string, enabled bool) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	raw, err := os.ReadFile(s.configsPath())
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return err
-	}
-	var list []health.DashboardSortConfig
-	if err := json.Unmarshal(raw, &list); err != nil {
-		return err
-	}
 	changed := false
-	for i := range list {
-		if list[i].UID == uid {
-			list[i].Enabled = enabled
+	for i := range s.configs {
+		if s.configs[i].UID == uid {
+			if s.configs[i].Enabled == enabled {
+				s.mu.Unlock()
+				return nil
+			}
+			s.configs[i].Enabled = enabled
 			changed = true
 			break
 		}
 	}
 	if !changed {
+		s.mu.Unlock()
 		return nil
 	}
-	return s.writeAtomicJSON(s.configsPath(), list)
+	snapConfigs, snapBackups := s.snapshotLocked()
+	persist := s.persist
+	s.mu.Unlock()
+
+	if persist != nil {
+		return persist(snapConfigs, snapBackups)
+	}
+	return nil
 }
 
-// SaveBackupIfMissing writes snap.RawDocument to backup-<uid>.json once without overwriting existing baselines.
+// SaveBackupIfMissing captures snap.RawDocument once without overwriting existing baselines.
 func (s *StateStore) SaveBackupIfMissing(snap *dashboard.DashboardSnapshot) error {
 	if snap == nil || snap.UID == "" || snap.RawDocument == nil {
 		return nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	path := s.backupPath(snap.UID)
-	if _, err := os.Stat(path); err == nil {
-		return nil
-	} else if !errors.Is(err, os.ErrNotExist) {
+	raw, err := json.Marshal(snap.RawDocument)
+	if err != nil {
 		return err
 	}
-	return s.writeAtomicJSON(path, snap.RawDocument)
+
+	s.mu.Lock()
+	if _, exists := s.backups[snap.UID]; exists {
+		s.mu.Unlock()
+		return nil
+	}
+	s.backups[snap.UID] = raw
+	snapConfigs, snapBackups := s.snapshotLocked()
+	persist := s.persist
+	s.mu.Unlock()
+
+	if persist != nil {
+		return persist(snapConfigs, snapBackups)
+	}
+	return nil
 }
 
-// LoadAllBackups loads all persisted backup-*.json baselines into store on plugin startup.
-func (s *StateStore) LoadAllBackups(store *dashboard.BackupStore) (int, error) {
+// LoadAllBackups populates BackupStore with all persisted baseline backups.
+func (s *StateStore) LoadAllBackups(store *dashboard.BackupStore) int {
 	if store == nil {
-		return 0, nil
+		return 0
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	snapshot := make(map[string]json.RawMessage, len(s.backups))
+	maps.Copy(snapshot, s.backups)
+	s.mu.Unlock()
 
-	entries, err := os.ReadDir(s.dir)
-	if err != nil {
-		return 0, err
-	}
 	loaded := 0
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasPrefix(name, "backup-") || !strings.HasSuffix(name, ".json") {
-			continue
-		}
-		uid := strings.TrimSuffix(strings.TrimPrefix(name, "backup-"), ".json")
-		if uid == "" {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(s.dir, name))
-		if err != nil {
+	for uid, raw := range snapshot {
+		if uid == "" || len(raw) == 0 {
 			continue
 		}
 		if err := store.LoadBackupJSON(uid, raw); err == nil {
 			loaded++
 		}
 	}
-	return loaded, nil
+	return loaded
 }
 
-func (s *StateStore) writeAtomicJSON(targetPath string, v any) error {
-	data, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
+func (s *StateStore) snapshotLocked() ([]health.DashboardSortConfig, map[string]json.RawMessage) {
+	configs := slices.Clone(s.configs)
+	backups := make(map[string]json.RawMessage, len(s.backups))
+	for k, v := range s.backups {
+		backups[k] = slices.Clone(v)
 	}
-	tmp, err := os.CreateTemp(s.dir, ".state-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmpPath, 0o640); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpPath, targetPath); err != nil {
-		return err
-	}
-	cleanup = false
-	return nil
+	return configs, backups
 }

@@ -60,6 +60,7 @@ jobs:
           cp -a dist "staging/${PLUGIN_ID}"
           (cd staging && zip -qr "../${ZIP_NAME}" "${PLUGIN_ID}")
           sha256sum "${ZIP_NAME}" > "${ZIP_NAME}.sha256"
+          sha1sum "${ZIP_NAME}" > "${ZIP_NAME}.sha1"
           echo "zip_name=${ZIP_NAME}" >> "$GITHUB_OUTPUT"
 
       - name: Validate plugin archive
@@ -71,4 +72,5 @@ jobs:
           files: |
             ${{ steps.pkg.outputs.zip_name }}
             ${{ steps.pkg.outputs.zip_name }}.sha256
+            ${{ steps.pkg.outputs.zip_name }}.sha1
           generate_release_notes: true

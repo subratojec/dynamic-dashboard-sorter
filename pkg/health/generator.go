@@ -36,11 +36,10 @@ type DashboardSortConfig struct {
 
 // SorterFileConfig is the standalone configuration file used by the CLI and 30s sorter daemon.
 type SorterFileConfig struct {
-	GrafanaURL         string                `json:"grafanaUrl"`
-	PrometheusURL      string                `json:"prometheusUrl"`
-	Namespace          string                `json:"namespace,omitempty"`
-	InsecureSkipVerify bool                  `json:"insecureSkipVerify,omitempty"`
-	Dashboards         []DashboardSortConfig `json:"dashboards"`
+	GrafanaURL    string                `json:"grafanaUrl"`
+	PrometheusURL string                `json:"prometheusUrl"`
+	Namespace     string                `json:"namespace,omitempty"`
+	Dashboards    []DashboardSortConfig `json:"dashboards"`
 }
 
 // ShouldAutoDiscoverRows reports whether missing rows in enabled tabs should be appended automatically.

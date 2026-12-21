@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -40,7 +41,6 @@ func main() {
 		backupDir    = flag.String("backup-dir", "", "Optional directory to store per-dashboard backups as backup-<uid>.json")
 		appendCfg    = flag.Bool("append", false, "For generate-config: append or update dashboard UID in existing -config file")
 		autoDiscover = flag.Bool("auto-discover", true, "Automatically add newly created Grafana v2 rows to the saved config")
-		insecure     = flag.Bool("insecure", false, "Skip TLS verification")
 	)
 	flag.Parse()
 
@@ -48,7 +48,7 @@ func main() {
 
 	switch *action {
 	case "generate-config":
-		if err := runGenerateConfig(*grafanaURL, *promURL, *token, *namespace, *uid, dashboard.APIMode(*apiMode), *insecure, *configPath, *appendCfg); err != nil {
+		if err := runGenerateConfig(*grafanaURL, *promURL, *token, *namespace, *uid, dashboard.APIMode(*apiMode), *configPath, *appendCfg); err != nil {
 			logger.Error("generate-config failed", "error", err)
 			os.Exit(1)
 		}
@@ -104,7 +104,7 @@ func main() {
 					auto := *autoDiscover
 					dCfg.AutoDiscoverRows = &auto
 				}
-				client, err := newDashClient(fileCfg, dCfg, *token, *insecure)
+				client, err := newDashClient(fileCfg, dCfg, *token)
 				if err != nil {
 					logger.Error("grafana client init failed", "uid", dCfg.UID, "error", err)
 					os.Exit(1)
@@ -142,7 +142,7 @@ func main() {
 				auto := *autoDiscover
 				dCfg.AutoDiscoverRows = &auto
 			}
-			client, err := newDashClient(fileCfg, dCfg, *token, *insecure)
+			client, err := newDashClient(fileCfg, dCfg, *token)
 			if err != nil {
 				logger.Error("grafana client init failed", "uid", dCfg.UID, "error", err)
 				os.Exit(1)
@@ -185,12 +185,11 @@ func main() {
 			os.Exit(1)
 		}
 		client, err := dashboard.NewClient(dashboard.ClientConfig{
-			BaseURL:            *grafanaURL,
-			Token:              *token,
-			Namespace:          *namespace,
-			APIMode:            dashboard.APIMode(*apiMode),
-			Timeout:            10 * time.Second,
-			InsecureSkipVerify: *insecure,
+			BaseURL:   *grafanaURL,
+			Token:     *token,
+			Namespace: *namespace,
+			APIMode:   dashboard.APIMode(*apiMode),
+			Timeout:   10 * time.Second,
 		})
 		if err != nil {
 			logger.Error("grafana client init failed", "error", err)
@@ -214,14 +213,13 @@ func main() {
 	}
 }
 
-func runGenerateConfig(grafanaURL, promURL, token, namespace, uid string, apiMode dashboard.APIMode, insecure bool, outPath string, appendMode bool) error {
+func runGenerateConfig(grafanaURL, promURL, token, namespace, uid string, apiMode dashboard.APIMode, outPath string, appendMode bool) error {
 	client, err := dashboard.NewClient(dashboard.ClientConfig{
-		BaseURL:            grafanaURL,
-		Token:              token,
-		Namespace:          namespace,
-		APIMode:            apiMode,
-		Timeout:            10 * time.Second,
-		InsecureSkipVerify: insecure,
+		BaseURL:   grafanaURL,
+		Token:     token,
+		Namespace: namespace,
+		APIMode:   apiMode,
+		Timeout:   10 * time.Second,
 	})
 	if err != nil {
 		return err
@@ -295,9 +293,21 @@ func mergeSorterConfig(existing health.SorterFileConfig, dCfg health.DashboardSo
 	return existing
 }
 
+func safeBackupUID(uid string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_':
+			return r
+		default:
+			return '_'
+		}
+	}, uid)
+}
+
 func resolveBackupPath(backupDir, backupFile, uid string, totalDashboards int) string {
+	safeUID := safeBackupUID(uid)
 	if backupDir != "" {
-		return filepath.Join(backupDir, fmt.Sprintf("backup-%s.json", uid))
+		return filepath.Join(backupDir, fmt.Sprintf("backup-%s.json", safeUID))
 	}
 	if backupFile == "" {
 		return ""
@@ -305,30 +315,37 @@ func resolveBackupPath(backupDir, backupFile, uid string, totalDashboards int) s
 	if totalDashboards <= 1 {
 		return backupFile
 	}
-	return filepath.Join(filepath.Dir(backupFile), fmt.Sprintf("backup-%s.json", uid))
+	return filepath.Join(filepath.Dir(backupFile), fmt.Sprintf("backup-%s.json", safeUID))
 }
 
-func newDashClient(fileCfg health.SorterFileConfig, dCfg health.DashboardSortConfig, token string, insecure bool) (*dashboard.Client, error) {
+func newDashClient(fileCfg health.SorterFileConfig, dCfg health.DashboardSortConfig, token string) (*dashboard.Client, error) {
 	ns := dCfg.Namespace
 	if ns == "" {
 		ns = fileCfg.Namespace
 	}
 	return dashboard.NewClient(dashboard.ClientConfig{
-		BaseURL:            fileCfg.GrafanaURL,
-		Token:              token,
-		Namespace:          ns,
-		APIMode:            dCfg.APIMode,
-		Timeout:            10 * time.Second,
-		InsecureSkipVerify: insecure || fileCfg.InsecureSkipVerify,
+		BaseURL:   fileCfg.GrafanaURL,
+		Token:     token,
+		Namespace: ns,
+		APIMode:   dCfg.APIMode,
+		Timeout:   10 * time.Second,
 	})
 }
 
 func dumpBackupIfMissing(ctx context.Context, updater *dashboard.SafeUpdater, backups *dashboard.BackupStore, uid, path string, logger *slog.Logger) error {
-	if rawExisting, err := os.ReadFile(path); err == nil {
+	cleanPath := filepath.Clean(path)
+	root, err := os.OpenRoot(filepath.Dir(cleanPath))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+
+	base := filepath.Base(cleanPath)
+	if rawExisting, err := root.ReadFile(base); err == nil {
 		if loadErr := backups.LoadBackupJSON(uid, rawExisting); loadErr != nil {
-			return fmt.Errorf("load existing backup %s: %w", path, loadErr)
+			return fmt.Errorf("load existing backup %s: %w", cleanPath, loadErr)
 		}
-		logger.Info("loaded existing baseline backup; preserving original order", "uid", uid, "path", path)
+		logger.Info("loaded existing baseline backup; preserving original order", "uid", uid, "path", cleanPath)
 		return nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -342,11 +359,11 @@ func dumpBackupIfMissing(ctx context.Context, updater *dashboard.SafeUpdater, ba
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
+	if err := root.WriteFile(base, raw, 0o600); err != nil {
 		return err
 	}
 	backups.CaptureOnce(snap)
-	logger.Info("saved initial dashboard backup", "uid", uid, "path", path)
+	logger.Info("saved initial dashboard backup", "uid", uid, "path", cleanPath)
 	return nil
 }
 
