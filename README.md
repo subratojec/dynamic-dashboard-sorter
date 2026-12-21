@@ -36,8 +36,8 @@ Automatically surface failing services and unhealthy infrastructure panels to th
 ## Documentation & Source
 
 - Source repository & issue tracker: [github.com/subratojec/dynamic-dashboard-sorter](https://github.com/subratojec/dynamic-dashboard-sorter)
-- Developer build, test, and standalone CLI instructions: see [CONTRIBUTING.md](CONTRIBUTING.md).
+- Developer build, test, and standalone CLI instructions: see [CONTRIBUTING.md](https://github.com/subratojec/dynamic-dashboard-sorter/blob/main/CONTRIBUTING.md).
 
 ## License
 
-Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE).
+Licensed under the Apache License, Version 2.0. See [LICENSE](https://github.com/subratojec/dynamic-dashboard-sorter/blob/main/LICENSE).

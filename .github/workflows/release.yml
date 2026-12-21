@@ -24,7 +24,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.24'
+          go-version-file: go.mod
 
       - name: Build frontend
         run: |
@@ -32,20 +32,16 @@ jobs:
           npm run typecheck
           npm run build
 
+      - name: Build backend with Mage (includes go_plugin_build_manifest)
+        uses: magefile/mage-action@v4
+        with:
+          version: latest
+          args: buildAll
+
       - name: Run Go tests
         run: |
           go vet ./pkg/... ./cmd/...
           go test -count=1 ./pkg/... ./cmd/...
-
-      - name: Build multi-platform backend binaries
-        run: |
-          EXEC=$(node -p "require('./dist/plugin.json').executable")
-          GOOS=linux   GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="-w -s" -o "dist/${EXEC}_linux_amd64" ./pkg
-          GOOS=linux   GOARCH=arm64 CGO_ENABLED=0 go build -ldflags="-w -s" -o "dist/${EXEC}_linux_arm64" ./pkg
-          GOOS=darwin  GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="-w -s" -o "dist/${EXEC}_darwin_amd64" ./pkg
-          GOOS=darwin  GOARCH=arm64 CGO_ENABLED=0 go build -ldflags="-w -s" -o "dist/${EXEC}_darwin_arm64" ./pkg
-          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="-w -s" -o "dist/${EXEC}_windows_amd64.exe" ./pkg
-          chmod +x dist/${EXEC}_linux_* dist/${EXEC}_darwin_*
 
       - name: Sign plugin (when GRAFANA_ACCESS_POLICY_TOKEN secret is set)
         if: ${{ secrets.GRAFANA_ACCESS_POLICY_TOKEN != '' }}
@@ -59,6 +55,7 @@ jobs:
           PLUGIN_ID=$(node -p "require('./dist/plugin.json').id")
           PLUGIN_VER=$(node -p "require('./dist/plugin.json').info.version")
           ZIP_NAME="${PLUGIN_ID}-${PLUGIN_VER}.zip"
+          chmod +x dist/gpx_*_linux_* dist/gpx_*_darwin_*
           mkdir -p staging
           cp -a dist "staging/${PLUGIN_ID}"
           (cd staging && zip -qr "../${ZIP_NAME}" "${PLUGIN_ID}")

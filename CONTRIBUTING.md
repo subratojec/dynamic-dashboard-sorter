@@ -4,8 +4,9 @@ Thank you for contributing! This document covers local development, testing, mul
 
 ## Prerequisites
 
-- **Node.js** `>= 20` (Node `>= 24.15` recommended for `@grafana/sign-plugin`)
-- **Go** `>= 1.22`
+- **Node.js** `>= 24.5`
+- **Go** `>= 1.27`
+- **Mage** (`go install github.com/magefile/mage@latest`)
 - **Docker** (optional, for local Grafana test instance)
 
 ## Local Development
@@ -25,18 +26,10 @@ go test -count=1 -v ./pkg/... ./cmd/...
 ### 3. Build frontend & backend into `dist/`
 ```bash
 npm run build
-GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="-w -s" -o dist/gpx_subrato_dashboardsorter_linux_amd64 ./pkg
+mage -v buildAll
 ```
 
-For multi-platform releases (Linux, macOS, Windows on `amd64`/`arm64`):
-```bash
-GOOS=linux   GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="-w -s" -o dist/gpx_subrato_dashboardsorter_linux_amd64 ./pkg
-GOOS=linux   GOARCH=arm64 CGO_ENABLED=0 go build -ldflags="-w -s" -o dist/gpx_subrato_dashboardsorter_linux_arm64 ./pkg
-GOOS=darwin  GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="-w -s" -o dist/gpx_subrato_dashboardsorter_darwin_amd64 ./pkg
-GOOS=darwin  GOARCH=arm64 CGO_ENABLED=0 go build -ldflags="-w -s" -o dist/gpx_subrato_dashboardsorter_darwin_arm64 ./pkg
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="-w -s" -o dist/gpx_subrato_dashboardsorter_windows_amd64.exe ./pkg
-chmod +x dist/gpx_subrato_dashboardsorter_*
-```
+`mage -v buildAll` compiles all supported OS/architecture backend binaries and generates `dist/go_plugin_build_manifest`.
 
 ## Testing Locally with Docker
 

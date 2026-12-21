@@ -4,8 +4,8 @@
 package main
 
 import (
-	// mage:import build
-	_ "github.com/grafana/grafana-plugin-sdk-go/build"
+	// mage:import
+	build "github.com/grafana/grafana-plugin-sdk-go/build"
 )
 
 // Default configures the default target.
