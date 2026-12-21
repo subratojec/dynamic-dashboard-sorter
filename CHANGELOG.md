@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.2
+- Target Go `1.27.4` in `go.mod` for compatibility with Grafana's hosted `govulncheck` validator environment.
+
 ## 0.1.1
 - Store plugin sorter configurations and baseline backups in Grafana plugin `jsonData` via `/api/plugins/.../settings` without host filesystem or environment variable access.
 - Enforce strict TLS verification (remove `InsecureSkipVerify`) and update Go toolchain to `1.27.5`.
