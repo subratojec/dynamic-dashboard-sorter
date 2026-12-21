@@ -11,6 +11,8 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    env:
+      GRAFANA_ACCESS_POLICY_TOKEN: ${{ secrets.GRAFANA_ACCESS_POLICY_TOKEN }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -44,9 +46,7 @@ jobs:
           go test -count=1 ./pkg/... ./cmd/...
 
       - name: Sign plugin (when GRAFANA_ACCESS_POLICY_TOKEN secret is set)
-        if: ${{ secrets.GRAFANA_ACCESS_POLICY_TOKEN != '' }}
-        env:
-          GRAFANA_ACCESS_POLICY_TOKEN: ${{ secrets.GRAFANA_ACCESS_POLICY_TOKEN }}
+        if: env.GRAFANA_ACCESS_POLICY_TOKEN != ''
         run: npx @grafana/sign-plugin@latest --distDir dist
 
       - name: Package plugin archive
